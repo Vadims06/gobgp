@@ -901,6 +901,10 @@ func (h *fsmHandler) connectLoop(ctx context.Context) net.Conn {
 			ttl = 1
 			if conf.EbgpMultihop.Config.Enabled {
 				ttl = conf.EbgpMultihop.Config.MultihopTtl
+				// If MultihopTtl is 0 (enabled but unset), use default value of 255
+				if ttl == 0 {
+					ttl = 255
+				}
 			}
 		}
 		return tick, addr.String(), port, password, ttl, ttlMin, conf.Transport.Config.TcpMss, conf.Transport.Config.LocalAddress.String(), int(conf.Transport.Config.LocalPort), conf.Transport.Config.BindInterface, tos
@@ -1040,6 +1044,10 @@ func setPeerConnTTL(fsm *fsm, conn net.Conn) error {
 	} else if conf.Config.PeerAs != 0 && conf.Config.PeerType == oc.PEER_TYPE_EXTERNAL {
 		if conf.EbgpMultihop.Config.Enabled {
 			ttl = int(conf.EbgpMultihop.Config.MultihopTtl)
+			// If MultihopTtl is 0 (enabled but unset), use default value of 255
+			if ttl == 0 {
+				ttl = 255
+			}
 		} else {
 			ttl = 1
 		}
@@ -1334,7 +1342,10 @@ func (h *fsmHandler) recvMessageWithError(conn net.Conn, stateReasonCh chan<- fs
 	case bgp.ERROR_HANDLING_AFISAFI_DISABLE:
 		panic("logic bug; AFI/SAFI disable handling should have been converted to session reset")
 	case bgp.ERROR_HANDLING_SESSION_RESET:
+		// Log the offending peer so a misbehaving device (e.g. one sending a
+		// malformed BGP-LS NLRI) can be identified before the session is reset.
 		h.fsm.logger.Warn("Session will be reset due to malformed BGP message",
+			slog.String("Key", h.fsm.pConf.ReadOnly().State.NeighborAddress.String()),
 			slog.String("State", h.fsm.state.String()),
 			slog.String("Error", err.Error()))
 		fmsg.MsgData = err
