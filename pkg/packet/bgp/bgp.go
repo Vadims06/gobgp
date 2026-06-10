@@ -5892,7 +5892,7 @@ const (
 	LS_TLV_IGP_FLAGS              = 1152
 	LS_TLV_IGP_ROUTE_TAG          = 1153 // TODO
 	LS_TLV_EXTENDED_ROUTE_TAG     = 1154 // TODO
-	LS_TLV_PREFIX_METRIC          = 1155 // TODO
+	LS_TLV_PREFIX_METRIC          = 1155
 	LS_TLV_OSPF_FORWARDING_ADDR   = 1156 // TODO
 	LS_TLV_OPAQUE_PREFIX_ATTR     = 1157
 	LS_TLV_PREFIX_SID             = 1158 // draft-ietf-idr-bgp-ls-segment-routing-ext
@@ -6010,6 +6010,9 @@ func NewLsAttributeTLVs(lsAttr *LsAttribute) []LsTLVInterface {
 	}
 	if lsAttr.Prefix.SrPrefixSID != nil {
 		tlvs = append(tlvs, NewLsTLVPrefixSID(lsAttr.Prefix.SrPrefixSID))
+	}
+	if lsAttr.Prefix.PrefixMetric != nil {
+		tlvs = append(tlvs, NewLsTLVPrefixMetric(lsAttr.Prefix.PrefixMetric))
 	}
 
 	if lsAttr.BgpPeerSegment.BgpPeerNodeSid != nil {
@@ -9496,6 +9499,65 @@ func (l *LsTLVPrefixSID) GetLsTLV() LsTLV {
 	return l.LsTLV
 }
 
+type LsTLVPrefixMetric struct {
+	LsTLV
+	Metric uint32
+}
+
+func NewLsTLVPrefixMetric(l *uint32) *LsTLVPrefixMetric {
+	return &LsTLVPrefixMetric{
+		LsTLV: LsTLV{
+			Type:   LS_TLV_PREFIX_METRIC,
+			Length: 4,
+		},
+		Metric: *l,
+	}
+}
+
+func (l *LsTLVPrefixMetric) DecodeFromBytes(data []byte) error {
+	value, err := l.LsTLV.DecodeFromBytes(data)
+	if err != nil {
+		return err
+	}
+
+	if l.Type != LS_TLV_PREFIX_METRIC {
+		return malformedAttrListErr("Unexpected TLV type")
+	}
+
+	// https://tools.ietf.org/html/rfc7752#section-3.3.3.6
+	if len(value) != 4 {
+		return malformedAttrListErr("Incorrect Prefix Metric length")
+	}
+
+	l.Metric = binary.BigEndian.Uint32(value)
+
+	return nil
+}
+
+func (l *LsTLVPrefixMetric) Serialize() ([]byte, error) {
+	var buf [4]byte
+	binary.BigEndian.PutUint32(buf[:4], l.Metric)
+	return l.LsTLV.Serialize(buf[:])
+}
+
+func (l *LsTLVPrefixMetric) String() string {
+	return fmt.Sprintf("{Prefix Metric: %d}", l.Metric)
+}
+
+func (l *LsTLVPrefixMetric) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type   LsTLVType `json:"type"`
+		Metric uint32    `json:"prefix_metric"`
+	}{
+		Type:   l.Type,
+		Metric: l.Metric,
+	})
+}
+
+func (l *LsTLVPrefixMetric) GetLsTLV() LsTLV {
+	return l.LsTLV
+}
+
 type LsTLVSourceRouterID struct {
 	LsTLV
 	RouterID []byte
@@ -10302,6 +10364,7 @@ type LsAttributePrefix struct {
 	Opaque   *[]byte     `json:"opaque,omitempty"`
 
 	SrPrefixSID *uint32 `json:"sr_prefix_sid,omitempty"`
+	PrefixMetric *uint32 `json:"prefix_metric,omitempty"`
 }
 
 type LsAttributeBgpPeerSegment struct {
@@ -10419,6 +10482,9 @@ func (p *PathAttributeLs) Extract() *LsAttribute {
 
 		case *LsTLVPrefixSID:
 			l.Prefix.SrPrefixSID = &v.SID
+
+		case *LsTLVPrefixMetric:
+			l.Prefix.PrefixMetric = &v.Metric
 
 		case *LsTLVPeerNodeSID:
 			l.BgpPeerSegment.BgpPeerNodeSid = v.Extract()
@@ -10542,6 +10608,9 @@ func (p *PathAttributeLs) DecodeFromBytes(data []byte, options ...*MarshallingOp
 
 		case LS_TLV_OPAQUE_PREFIX_ATTR:
 			tlv = &LsTLVOpaquePrefixAttr{}
+
+		case LS_TLV_PREFIX_METRIC:
+			tlv = &LsTLVPrefixMetric{}
 
 		// SR-related TLVs (draft-ietf-idr-bgp-ls-segment-routing-ext-08) for Prefix NLRI
 		case LS_TLV_PREFIX_SID:

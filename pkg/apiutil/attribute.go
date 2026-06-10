@@ -1225,16 +1225,17 @@ func UnmarshalLsAttribute(a *api.LsAttribute) (*bgp.LsAttribute, error) {
 	// For AttributePrefix
 	if a.Prefix != nil {
 		if a.Prefix.IgpFlags != nil {
-			lsAttr.Prefix = bgp.LsAttributePrefix{
-				IGPFlags: &bgp.LsIGPFlags{
-					Down:          a.Prefix.IgpFlags.Down,
-					NoUnicast:     a.Prefix.IgpFlags.NoUnicast,
-					LocalAddress:  a.Prefix.IgpFlags.LocalAddress,
-					PropagateNSSA: a.Prefix.IgpFlags.PropagateNssa,
-				},
-				Opaque:      &a.Prefix.Opaque,
-				SrPrefixSID: &a.Prefix.SrPrefixSid,
+			lsAttr.Prefix.IGPFlags = &bgp.LsIGPFlags{
+				Down:          a.Prefix.IgpFlags.Down,
+				NoUnicast:     a.Prefix.IgpFlags.NoUnicast,
+				LocalAddress:  a.Prefix.IgpFlags.LocalAddress,
+				PropagateNSSA: a.Prefix.IgpFlags.PropagateNssa,
 			}
+			lsAttr.Prefix.Opaque = &a.Prefix.Opaque
+			lsAttr.Prefix.SrPrefixSID = &a.Prefix.SrPrefixSid
+		}
+		if a.Prefix.PrefixMetric != 0 {
+			lsAttr.Prefix.PrefixMetric = &a.Prefix.PrefixMetric
 		}
 	}
 
@@ -2767,7 +2768,8 @@ func NewLsAttributeFromNative(a *bgp.PathAttributeLs) (*api.LsAttribute, error) 
 		Prefix: &api.LsAttributePrefix{
 			Opaque: bytesOrDefault(attr.Prefix.Opaque),
 
-			SrPrefixSid: uint32OrDefault(attr.Prefix.SrPrefixSID),
+			SrPrefixSid:  uint32OrDefault(attr.Prefix.SrPrefixSID),
+			PrefixMetric: uint32OrDefault(attr.Prefix.PrefixMetric),
 		},
 		BgpPeerSegment: bgpPeerSegment,
 		Srv6Sid:        srv6SID,

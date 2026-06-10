@@ -3726,6 +3726,7 @@ type LsAttributePrefix struct {
 	IgpFlags      *LsIGPFlags            `protobuf:"bytes,1,opt,name=igp_flags,json=igpFlags,proto3" json:"igp_flags,omitempty"`
 	Opaque        []byte                 `protobuf:"bytes,2,opt,name=opaque,proto3" json:"opaque,omitempty"`
 	SrPrefixSid   uint32                 `protobuf:"varint,3,opt,name=sr_prefix_sid,json=srPrefixSid,proto3" json:"sr_prefix_sid,omitempty"`
+	PrefixMetric  uint32                 `protobuf:"varint,4,opt,name=prefix_metric,json=prefixMetric,proto3" json:"prefix_metric,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3777,6 +3778,13 @@ func (x *LsAttributePrefix) GetOpaque() []byte {
 func (x *LsAttributePrefix) GetSrPrefixSid() uint32 {
 	if x != nil {
 		return x.SrPrefixSid
+	}
+	return 0
+}
+
+func (x *LsAttributePrefix) GetPrefixMetric() uint32 {
+	if x != nil {
+		return x.PrefixMetric
 	}
 	return 0
 }
@@ -5850,11 +5858,12 @@ const file_api_attribute_proto_rawDesc = "" +
 	"+min_max_unidirectional_link_delay_anomalous\x18\x12 \x01(\bR&minMaxUnidirectionalLinkDelayAnomalous\x12A\n" +
 	"\x1dmin_unidirectional_link_delay\x18\x13 \x01(\rR\x1aminUnidirectionalLinkDelay\x12A\n" +
 	"\x1dmax_unidirectional_link_delay\x18\x14 \x01(\rR\x1amaxUnidirectionalLinkDelay\x12D\n" +
-	"\x1eunidirectional_delay_variation\x18\x15 \x01(\rR\x1cunidirectionalDelayVariation\"}\n" +
+	"\x1eunidirectional_delay_variation\x18\x15 \x01(\rR\x1cunidirectionalDelayVariation\"\xa2\x01\n" +
 	"\x11LsAttributePrefix\x12,\n" +
 	"\tigp_flags\x18\x01 \x01(\v2\x0f.api.LsIGPFlagsR\bigpFlags\x12\x16\n" +
 	"\x06opaque\x18\x02 \x01(\fR\x06opaque\x12\"\n" +
-	"\rsr_prefix_sid\x18\x03 \x01(\rR\vsrPrefixSid\"~\n" +
+	"\rsr_prefix_sid\x18\x03 \x01(\rR\vsrPrefixSid\x12#\n" +
+	"\rprefix_metric\x18\x04 \x01(\rR\fprefixMetric\"~\n" +
 	"\x18LsBgpPeerSegmentSIDFlags\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\bR\x05value\x12\x14\n" +
 	"\x05local\x18\x02 \x01(\bR\x05local\x12\x16\n" +
