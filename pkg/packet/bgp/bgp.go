@@ -16106,7 +16106,8 @@ func (msg *BGPUpdate) IsEndOfRib() (bool, Family) {
 			return true, RF_IPv4_UC
 		} else if len(msg.PathAttributes) == 1 && msg.PathAttributes[0].GetType() == BGP_ATTR_TYPE_MP_UNREACH_NLRI {
 			unreach := msg.PathAttributes[0].(*PathAttributeMpUnreachNLRI)
-			if len(unreach.Value) == 0 {
+			// RFC 4724: only AFI and SAFI; skipped malformed NLRIs also leave Value empty
+			if len(unreach.Value) == 0 && unreach.Length == 3 {
 				return true, NewFamily(unreach.AFI, unreach.SAFI)
 			}
 		}

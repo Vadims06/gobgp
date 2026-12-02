@@ -5614,3 +5614,15 @@ func Test_MpReachNLRIRejectsLsNLRILongerThanAttribute(t *testing.T) {
 	assert.Equal(t, uint8(BGP_ERROR_SUB_INVALID_NETWORK_FIELD), messageError.SubTypeCode)
 	assert.Equal(t, ERROR_HANDLING_SESSION_RESET, messageError.ErrorHandling)
 }
+
+func Test_UpdateWithOnlySkippedLsNLRIIsNotEndOfRib(t *testing.T) {
+	attribute := lsMpUnreachAttribute(lsLinkNLRIWithoutLinkDescriptor)
+	body := append([]byte{0x00, 0x00, byte(len(attribute) >> 8), byte(len(attribute))}, attribute...)
+	update := &BGPUpdate{}
+	require.NoError(t, update.DecodeFromBytes(body))
+	isEndOfRib, _ := update.IsEndOfRib()
+	assert.False(t, isEndOfRib)
+
+	endOfRib, _ := NewEndOfRib(RF_LS).Body.(*BGPUpdate).IsEndOfRib()
+	assert.True(t, endOfRib)
+}
