@@ -16418,7 +16418,7 @@ func sendBgpLsErrorNotification(localNodeStr, remoteNodeStr string, protocolID L
 	}
 
 	// Build the notification payload
-	payload := map[string]interface{}{
+	payload := map[string]any{
 		"event_name":        "bgpls_error",
 		"watcher_name":      "bgplswatcher",
 		"timestamp":         time.Now().UTC().Format(time.RFC3339Nano),
@@ -16426,7 +16426,7 @@ func sendBgpLsErrorNotification(localNodeStr, remoteNodeStr string, protocolID L
 		"event_object":      "unknown", // Peer IP not available at this point
 		"event_detected_by": "gobgp",
 		"message":           fmt.Sprintf("BGP-LS Link NLRI malformed between node %s and node %s: Link descriptor is empty - at least one link descriptor TLV is required", localNodeStr, remoteNodeStr),
-		"details": map[string]interface{}{
+		"details": map[string]any{
 			"afi":             16388,
 			"safi":            71,
 			"nlri_type":       2,
