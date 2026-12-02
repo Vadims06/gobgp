@@ -5230,12 +5230,12 @@ func (l *LsLinkNLRI) DecodeFromBytes(data []byte) error {
 		// Fire-and-forget notification to Topolograph
 		sendBgpLsErrorNotification(localNodeStr, remoteNodeStr, l.ProtocolID, foundTypes)
 
-		// Discard this NLRI but keep the session up
+		// RFC 9552 Section 8.2.2: the NLRI boundary is known, so treat-as-withdraw
 		return NewMessageErrorWithErrorHandling(
 			BGP_ERROR_UPDATE_MESSAGE_ERROR,
 			BGP_ERROR_SUB_MALFORMED_ATTRIBUTE_LIST,
 			nil,
-			ERROR_HANDLING_ATTRIBUTE_DISCARD,
+			ERROR_HANDLING_TREAT_AS_WITHDRAW,
 			nil,
 			errorMessage)
 	}
@@ -10316,10 +10316,21 @@ func (l *LsAddrPrefix) decodeFromBytes(data []byte, options ...*MarshallingOptio
 		if len(data) < 4+int(l.Length) {
 			return malformedAttrListErr("Malformed BGP-LS NLRI: declared length exceeds available data")
 		}
-		return l.NLRI.DecodeFromBytes(data[4 : 4+int(l.Length)])
+		err := l.NLRI.DecodeFromBytes(data[4 : 4+int(l.Length)])
+		var messageError *MessageError
+		if errors.As(err, &messageError) && messageError.ErrorHandling == ERROR_HANDLING_TREAT_AS_WITHDRAW {
+			return &treatAsWithdrawNLRIError{error: err, len: l.Len()}
+		}
+		return err
 	}
 
 	return nil
+}
+
+// treatAsWithdrawNLRIError lets an UPDATE skip one unusable NLRI instead of resetting the session.
+type treatAsWithdrawNLRIError struct {
+	error
+	len int
 }
 
 func (l *LsAddrPrefix) Serialize(options ...*MarshallingOption) ([]byte, error) {
@@ -10408,7 +10419,7 @@ type LsAttributePrefix struct {
 	IGPFlags *LsIGPFlags `json:"igp_flags,omitempty"`
 	Opaque   *[]byte     `json:"opaque,omitempty"`
 
-	SrPrefixSID *uint32 `json:"sr_prefix_sid,omitempty"`
+	SrPrefixSID  *uint32 `json:"sr_prefix_sid,omitempty"`
 	PrefixMetric *uint32 `json:"prefix_metric,omitempty"`
 }
 
@@ -12371,6 +12382,12 @@ func (p *PathAttributeMpReachNLRI) DecodeFromBytes(data []byte, options ...*Mars
 			value = value[addpathLen:]
 		}
 		prefix, err := NLRIFromSlice(family, value, options...)
+		var withdrawn *treatAsWithdrawNLRIError
+		if errors.As(err, &withdrawn) {
+			log.Printf("WARN: skipping BGP-LS NLRI: %v", err)
+			value = value[withdrawn.len:]
+			continue
+		}
 		if err != nil {
 			return NewMessageError(eCode, BGP_ERROR_SUB_INVALID_NETWORK_FIELD, eData, err.Error())
 		}
@@ -12585,6 +12602,12 @@ func (p *PathAttributeMpUnreachNLRI) DecodeFromBytes(data []byte, options ...*Ma
 		}
 
 		prefix, err := NLRIFromSlice(family, value, options...)
+		var withdrawn *treatAsWithdrawNLRIError
+		if errors.As(err, &withdrawn) {
+			log.Printf("WARN: skipping BGP-LS NLRI: %v", err)
+			value = value[withdrawn.len:]
+			continue
+		}
 		if err != nil {
 			return NewMessageError(eCode, BGP_ERROR_SUB_INVALID_NETWORK_FIELD, eData, err.Error())
 		}
@@ -16437,7 +16460,7 @@ func sendBgpLsErrorNotification(localNodeStr, remoteNodeStr string, protocolID L
 			return
 		}
 		defer resp.Body.Close() // Close response body to avoid leaks
-		
+
 		// Log non-2xx responses for debugging (but don't fail)
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			log.Printf("WARN: BGP-LS error notification returned status %d", resp.StatusCode)
