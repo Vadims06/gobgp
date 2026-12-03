@@ -1512,7 +1512,7 @@ func (s *BgpServer) propagateUpdateToNeighbors(rib *table.TableManager, source *
 	}
 }
 
-func (s *BgpServer) stopNeighbor(peer *peer, oldState bgp.FSMState, e *fsmMsg) {
+func (s *BgpServer) stopNeighbor(peer *peer, oldState bgp.FSMState, e *fsmMsg, isStateBroadcast bool) {
 	peer.stopPeerRestarting()
 	// Guard against the TOCTOU window between the RUnlock and write-Lock in
 	// handleFSMMessage: only delete if the map still holds this exact peer
@@ -1521,18 +1521,21 @@ func (s *BgpServer) stopNeighbor(peer *peer, oldState bgp.FSMState, e *fsmMsg) {
 		delete(s.neighborMap, key)
 	}
 	peer.stopFSM()
-	s.broadcastPeerState(peer, bgp.BGP_FSM_IDLE, oldState, e)
+	if !isStateBroadcast {
+		s.broadcastPeerState(peer, bgp.BGP_FSM_IDLE, oldState, e)
+	}
 }
 
 func (s *BgpServer) handleFSMMessage(peer *peer, e *fsmMsg) {
 	needStopNeighbor := false
+	peerStateBroadcast := false
 	var oldState bgp.FSMState
 	s.shared.mu.RLock()
 	defer func() {
 		s.shared.mu.RUnlock()
 		if needStopNeighbor {
 			s.shared.mu.Lock()
-			s.stopNeighbor(peer, oldState, e)
+			s.stopNeighbor(peer, oldState, e, peerStateBroadcast)
 			s.shared.mu.Unlock()
 		}
 	}()
@@ -1551,6 +1554,10 @@ func (s *BgpServer) handleFSMMessage(peer *peer, e *fsmMsg) {
 
 		// PeerDown
 		if oldState == bgp.BGP_FSM_ESTABLISHED {
+			// Watchers must see the state change before the withdrawals DropAll
+			// produces, so they can tell a session end from real withdrawals.
+			s.broadcastPeerState(peer, nextState, oldState, e)
+			peerStateBroadcast = true
 			t := time.Now()
 			peer.fsm.lock.Lock()
 			conf := peer.fsm.pConf.ReadCopy()
@@ -1809,7 +1816,9 @@ func (s *BgpServer) handleFSMMessage(peer *peer, e *fsmMsg) {
 			peer.fsm.bgpMessageResetStats()
 			peer.fsm.lock.Unlock()
 		}
-		s.broadcastPeerState(peer, nextState, oldState, e)
+		if !peerStateBroadcast {
+			s.broadcastPeerState(peer, nextState, oldState, e)
+		}
 	case fsmMsgBGPMessage:
 		m := e.MsgData.(*bgp.BGPMessage)
 		if m.Header.Type == bgp.BGP_MSG_UPDATE {
@@ -3612,7 +3621,7 @@ func (s *BgpServer) deleteNeighbor(c *oc.Neighbor, code, subcode uint8, sendNoti
 		n.fsm.deconfiguredNotification <- bgp.NewBGPNotificationMessage(code, subcode, nil)
 	}
 	s.propagateUpdate(n, n.DropAll(n.configuredRFlist()))
-	s.stopNeighbor(n, -1, nil)
+	s.stopNeighbor(n, -1, nil, false)
 	return nil
 }
 

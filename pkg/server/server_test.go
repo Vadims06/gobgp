@@ -4298,3 +4298,99 @@ func TestRTCShouldNotAdvertiseVPNRouteWhenRTCIsNotPassImportPolicies(t *testing.
 	require.Never(t, vpnPresentAtS2AdjIn, 10*time.Second, 100*time.Millisecond,
 		"VPN route should not appear at s2 adj-in from s1 after second VPN prefix is added")
 }
+
+func TestWatchPeerDownBeforeWithdrawals(t *testing.T) {
+	ctx := context.Background()
+	s1 := runNewServer(t, 1, "1.1.1.1", 10179)
+	defer s1.StopBgp(ctx, &api.StopBgpRequest{})
+	s2 := runNewServer(t, 1, "2.2.2.2", 20179)
+	defer s2.StopBgp(ctx, &api.StopBgpRequest{})
+
+	established := newPeerStateWaiter(s1, api.PeerState_SESSION_STATE_ESTABLISHED)
+	require.NoError(t, peerServers(t, ctx, []*BgpServer{s1, s2}, []oc.AfiSafiType{oc.AFI_SAFI_TYPE_IPV4_UNICAST}))
+	established.Wait(t, 10*time.Second)
+
+	watcher := s1.watch(WatchBestPath(false), WatchPeer())
+	defer watcher.Stop()
+
+	panh, _ := bgp.NewPathAttributeNextHop(netip.MustParseAddr("10.0.0.1"))
+	attrs := []bgp.PathAttributeInterface{bgp.NewPathAttributeOrigin(0), panh}
+	nlri, _ := bgp.NewIPAddrPrefix(netip.MustParsePrefix("10.10.0.0/24"))
+	path, _ := apiutil.NewPath(bgp.RF_IPv4_UC, nlri, false, attrs, time.Now())
+	_, err := s2.AddPath(apiutil.AddPathRequest{Paths: []*apiutil.Path{mustApi2apiutilPath(path)}})
+	require.NoError(t, err)
+
+	// "announce" then "withdraw" for the same prefix; the state event must sit between them.
+	var seen []string
+	timeout := time.After(15 * time.Second)
+	stopped := false
+	for len(seen) < 3 {
+		select {
+		case event := <-watcher.Event():
+			switch msg := event.(type) {
+			case *watchEventBestPath:
+				for _, p := range msg.PathList {
+					if p.IsWithdraw {
+						seen = append(seen, "withdraw")
+						continue
+					}
+					seen = append(seen, "announce")
+					if !stopped {
+						stopped = true
+						go s2.StopBgp(ctx, &api.StopBgpRequest{})
+					}
+				}
+			case *watchEventPeer:
+				if msg.Type == apiutil.PEER_EVENT_STATE && msg.OldState == bgp.BGP_FSM_ESTABLISHED {
+					seen = append(seen, "peer-down")
+				}
+			}
+		case <-timeout:
+			t.Fatalf("timeout, events so far: %v", seen)
+		}
+	}
+	require.Equal(t, []string{"announce", "peer-down", "withdraw"}, seen)
+}
+
+func TestDynamicNeighborDownBroadcastOnce(t *testing.T) {
+	ctx := context.Background()
+	s1 := NewBgpServer()
+	go s1.Serve()
+	require.NoError(t, s1.StartBgp(ctx, &api.StartBgpRequest{Global: &api.Global{Asn: 1, RouterId: "1.1.1.1", ListenPort: 10179}}))
+	defer s1.StopBgp(ctx, &api.StopBgpRequest{})
+	require.NoError(t, s1.addPeerGroup(&oc.PeerGroup{Config: oc.PeerGroupConfig{PeerAs: 2, PeerGroupName: "g"}}))
+	require.NoError(t, s1.AddDynamicNeighbor(ctx, &api.AddDynamicNeighborRequest{
+		DynamicNeighbor: &api.DynamicNeighbor{Prefix: "127.0.0.0/24", PeerGroup: "g"},
+	}))
+
+	s2 := NewBgpServer()
+	go s2.Serve()
+	require.NoError(t, s2.StartBgp(ctx, &api.StartBgpRequest{Global: &api.Global{Asn: 2, RouterId: "2.2.2.2", ListenPort: -1}}))
+	neighbor := &oc.Neighbor{
+		Config:    oc.NeighborConfig{NeighborAddress: netip.MustParseAddr("127.0.0.1"), PeerAs: 1},
+		Transport: oc.Transport{Config: oc.TransportConfig{RemotePort: 10179}},
+		Timers:    oc.Timers{Config: oc.TimersConfig{ConnectRetry: 1, IdleHoldTimeAfterReset: 1}},
+	}
+	established := newPeerStateWaiter(s1, api.PeerState_SESSION_STATE_ESTABLISHED)
+	require.NoError(t, s2.AddPeer(ctx, &api.AddPeerRequest{Peer: oc.NewPeerFromConfigStruct(neighbor)}))
+	established.Wait(t, 10*time.Second)
+
+	watcher := s1.watch(WatchPeer())
+	defer watcher.Stop()
+	require.NoError(t, s2.StopBgp(ctx, &api.StopBgpRequest{}))
+
+	// a dynamic neighbor is torn down after the drop; its session end is still one event
+	downs := 0
+	quiet := time.After(3 * time.Second)
+	for {
+		select {
+		case event := <-watcher.Event():
+			if msg, ok := event.(*watchEventPeer); ok && msg.Type == apiutil.PEER_EVENT_STATE && msg.OldState == bgp.BGP_FSM_ESTABLISHED {
+				downs++
+			}
+		case <-quiet:
+			require.Equal(t, 1, downs)
+			return
+		}
+	}
+}
